@@ -1,0 +1,16 @@
+[
+    {
+        "id": "msg_002",
+        "from": "client@external.com",
+        "subject": "Checkout-Fehler beheben",
+        "date": "2026-06-22T08:15:00Z",
+        "body": "Hallo, es gibt einen schwerwiegenden Fehler auf der Checkout-Seite, bei dem der Gutscheincode nicht angewendet wird. K\u00f6nnt ihr euch das bitte sofort ansehen und der Entwicklung zuweisen? Die Priorit\u00e4t ist hoch. Danke!"
+    },
+    {
+        "id": "msg_003",
+        "from": "operations@smallcompany.com",
+        "subject": "W\u00f6chentliche Backups einrichten",
+        "date": "2026-06-22T08:30:00Z",
+        "body": "K\u00f6nnt ihr eine Aufgabe in der Entwicklung f\u00fcr die Einrichtung w\u00f6chentlicher Datenbank-Backups erstellen? F\u00e4llig bis Ende der Woche."
+    }
+]

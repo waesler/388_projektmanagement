@@ -1,0 +1,74 @@
+[
+    {
+        "id": "notif_6a3a37607b412_833",
+        "user_id": "u_luis",
+        "text": "Dir wurde die Aufgabe \"Kommentare testen\" im Projekt \"100001_Posteingang\" zugewiesen.",
+        "type": "assignment",
+        "created_at": "2026-06-23 07:36:00",
+        "read": true
+    },
+    {
+        "id": "notif_6a3a37607b54c_611",
+        "user_id": "u_luis",
+        "text": "Deinem Team wurde die Aufgabe \"Kommentare testen\" im Projekt \"100001_Posteingang\" zugewiesen.",
+        "type": "assignment",
+        "created_at": "2026-06-23 07:36:00",
+        "read": true
+    },
+    {
+        "id": "notif_6a3a37607b5f8_303",
+        "user_id": "u_alice",
+        "text": "Deinem Team wurde die Aufgabe \"Kommentare testen\" im Projekt \"100001_Posteingang\" zugewiesen.",
+        "type": "assignment",
+        "created_at": "2026-06-23 07:36:00",
+        "read": false
+    },
+    {
+        "id": "notif_6a3a377de5583_739",
+        "user_id": "u_alice",
+        "text": "Luis hat dich in der Aufgabe \"Kommentare testen\" markiert: \"@u_alice TEST TEST TEST\"",
+        "type": "mention",
+        "created_at": "2026-06-23 07:36:29",
+        "read": false
+    },
+    {
+        "id": "notif_6a4b906a1cebd_222",
+        "user_id": "u_luis",
+        "text": "Deinem Team wurde die Aufgabe \"Code schreiben\" im Projekt \"100001_Posteingang\" zugewiesen.",
+        "type": "assignment",
+        "created_at": "2026-07-06 11:24:26",
+        "read": false,
+        "project": "100001_Posteingang",
+        "task_id": "code-schreiben-6a4b906a1cdcc"
+    },
+    {
+        "id": "notif_6a4b906a1cfde_677",
+        "user_id": "u_alice",
+        "text": "Deinem Team wurde die Aufgabe \"Code schreiben\" im Projekt \"100001_Posteingang\" zugewiesen.",
+        "type": "assignment",
+        "created_at": "2026-07-06 11:24:26",
+        "read": false,
+        "project": "100001_Posteingang",
+        "task_id": "code-schreiben-6a4b906a1cdcc"
+    },
+    {
+        "id": "notif_6a4b906a1df33_807",
+        "user_id": "u_luis",
+        "text": "Deinem Team wurde die Aufgabe \"KI zur Arbeit antreiben\" im Projekt \"100001_Posteingang\" zugewiesen.",
+        "type": "assignment",
+        "created_at": "2026-07-06 11:24:26",
+        "read": false,
+        "project": "100001_Posteingang",
+        "task_id": "ki-zur-arbeit-antreiben-6a4b906a1ddb4"
+    },
+    {
+        "id": "notif_6a4b906a1dfae_525",
+        "user_id": "u_alice",
+        "text": "Deinem Team wurde die Aufgabe \"KI zur Arbeit antreiben\" im Projekt \"100001_Posteingang\" zugewiesen.",
+        "type": "assignment",
+        "created_at": "2026-07-06 11:24:26",
+        "read": false,
+        "project": "100001_Posteingang",
+        "task_id": "ki-zur-arbeit-antreiben-6a4b906a1ddb4"
+    }
+]

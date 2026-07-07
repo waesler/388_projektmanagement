@@ -1,0 +1,12 @@
+[
+  {
+    "id": "t_dev",
+    "name": "Entwicklungs-Team",
+    "members": ["u_luis", "u_alice"]
+  },
+  {
+    "id": "t_marketing",
+    "name": "Marketing-Team",
+    "members": ["u_alice", "u_bob"]
+  }
+]

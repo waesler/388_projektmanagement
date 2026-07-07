@@ -1,0 +1,41 @@
+@import "tailwindcss";
+
+@variant dark (.dark &);
+
+@theme {
+  /* Brand colors matching http://192.168.1.212/kunden/388_um_erp2/ */
+  --color-brand: #c02521;
+  --color-brand-hover: #a01d1a;
+  
+  --color-dark-brand: #16d9b2;
+  --color-dark-brand-hover: #12b093;
+  --color-dark-surface: #08332f;
+  --color-dark-bg: #000000;
+}
+
+body {
+  background-color: #f9fafb;
+}
+
+.dark body {
+  background-color: #000000;
+}
+
+/* Custom scrollbars for a premium feel */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(156, 163, 175, 0.3);
+  border-radius: 3px;
+}
+.dark ::-webkit-scrollbar-thumb {
+  background: rgba(22, 217, 178, 0.2);
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(156, 163, 175, 0.5);
+}
