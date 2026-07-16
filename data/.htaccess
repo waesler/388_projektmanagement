@@ -1,0 +1,2 @@
+# Verhindert den direkten Zugriff auf alle JSON- und Markdown-Daten über den Webbrowser
+Require all denied

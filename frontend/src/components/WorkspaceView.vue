@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, watch, onMounted } from 'vue'
+import { ref, computed, watch, onMounted, nextTick } from 'vue'
 import { 
   Inbox, 
   FileText, 
@@ -20,7 +20,16 @@ import {
   UserCheck,
   Upload,
   X,
-  Archive
+  Archive,
+  Eye,
+  EyeOff,
+  Copy,
+  Edit,
+  Save,
+  ExternalLink,
+  Globe,
+  Key,
+  Lock
 } from 'lucide-vue-next'
 
 const props = defineProps({
@@ -45,7 +54,8 @@ const emit = defineEmits([
   'moveTaskStatus', 
   'deleteTask',
   'openQuickImportModal',
-  'bulkActionCompleted'
+  'bulkActionCompleted',
+  'archiveProject'
 ])
 
 // Local states
@@ -213,9 +223,358 @@ const loadArchivedTasks = async () => {
   }
 }
 
+// Project details state and logic
+const projectDetails = ref({
+  frontmatter: {
+    repository_url: '',
+    tech_stack: '',
+    contact_person: ''
+  },
+  body: '',
+  credentials: []
+})
+const isLoadingProjectDetails = ref(false)
+const isEditingProjectDetails = ref(false)
+const copiedId = ref(null)
+
+// Project work log state
+const projectWorkLog = ref([])
+const isLoadingProjectWorkLog = ref(false)
+
+const loadProjectWorkLog = async () => {
+  if (!props.selectedProject || props.selectedProject === 'All') return
+  isLoadingProjectWorkLog.value = true
+  try {
+    const res = await fetch(`${props.apiBase}?action=get_project_work_log&project=${encodeURIComponent(props.selectedProject)}`, {
+      headers: {
+        'X-User-Id': props.currentUser?.id || ''
+      }
+    })
+    if (res.ok) {
+      const data = await res.json()
+      projectWorkLog.value = (data.work_log || []).sort(
+        (a, b) => new Date(b.created_at || b.date) - new Date(a.created_at || a.date)
+      )
+    }
+  } catch (err) {
+    console.error('Fehler beim Laden des Projekt-Zeitprotokolls:', err)
+  } finally {
+    isLoadingProjectWorkLog.value = false
+  }
+}
+
+// Wiki & Multi-page state
+const wikiPages = ref([])
+const currentWikiPageName = ref('Home')
+const wikiPageContent = ref('')
+const isEditingWiki = ref(false)
+
+const newCredential = ref({
+  environment: '',
+  url: '',
+  username: '',
+  password: '',
+  notes: ''
+})
+const visiblePasswords = ref({})
+
+const loadWikiPages = async () => {
+  if (!props.selectedProject || props.selectedProject === 'All') return
+  try {
+    const res = await fetch(`${props.apiBase}?action=list_wiki_pages&project=${encodeURIComponent(props.selectedProject)}`)
+    if (res.ok) {
+      const data = await res.json()
+      wikiPages.value = data.pages || []
+    }
+  } catch (err) {
+    console.error('Fehler beim Laden der Wiki-Seiten:', err)
+  }
+}
+
+const loadWikiPage = async (pageName) => {
+  if (!props.selectedProject || props.selectedProject === 'All') return
+  try {
+    const res = await fetch(`${props.apiBase}?action=get_wiki_page&project=${encodeURIComponent(props.selectedProject)}&page=${encodeURIComponent(pageName)}`)
+    if (res.ok) {
+      const data = await res.json()
+      currentWikiPageName.value = data.page
+      wikiPageContent.value = data.body
+      triggerMermaid()
+    }
+  } catch (err) {
+    console.error('Fehler beim Laden der Wiki-Seite:', err)
+  }
+}
+
+const saveWikiPage = async () => {
+  if (!props.selectedProject || props.selectedProject === 'All') return
+  try {
+    const res = await fetch(`${props.apiBase}?action=save_wiki_page`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-User-Id': props.currentUser?.id || ''
+      },
+      body: JSON.stringify({
+        project: props.selectedProject,
+        page: currentWikiPageName.value,
+        body: wikiPageContent.value
+      })
+    })
+    if (res.ok) {
+      isEditingWiki.value = false
+      await loadWikiPages()
+      await loadWikiPage(currentWikiPageName.value)
+    } else {
+      const errData = await res.json()
+      alert(errData.error || 'Fehler beim Speichern der Wiki-Seite.')
+    }
+  } catch (err) {
+    console.error('Fehler beim Speichern der Wiki-Seite:', err)
+  }
+}
+
+const createWikiPage = async () => {
+  const name = prompt('Geben Sie den Namen der neuen Wiki-Seite ein:')
+  if (!name) return
+  const cleanedName = name.trim()
+  if (cleanedName === '') return
+  
+  try {
+    const res = await fetch(`${props.apiBase}?action=save_wiki_page`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-User-Id': props.currentUser?.id || ''
+      },
+      body: JSON.stringify({
+        project: props.selectedProject,
+        page: cleanedName,
+        body: `# ${cleanedName}\n\nSchreiben Sie hier den Inhalt der neuen Seite...`
+      })
+    })
+    if (res.ok) {
+      await loadWikiPages()
+      await loadWikiPage(cleanedName)
+    }
+  } catch (err) {
+    console.error('Fehler beim Erstellen der Wiki-Seite:', err)
+  }
+}
+
+const deleteWikiPage = async (pageName) => {
+  if (pageName === 'Home') {
+    alert('Die Startseite (Home) kann nicht gelöscht werden.')
+    return
+  }
+  if (!confirm(`Möchten Sie die Seite "${pageName}" wirklich löschen?`)) return
+  try {
+    const res = await fetch(`${props.apiBase}?action=delete_wiki_page`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-User-Id': props.currentUser?.id || ''
+      },
+      body: JSON.stringify({
+        project: props.selectedProject,
+        page: pageName
+      })
+    })
+    if (res.ok) {
+      await loadWikiPages()
+      await loadWikiPage('Home')
+    }
+  } catch (err) {
+    console.error('Fehler beim Löschen der Wiki-Seite:', err)
+  }
+}
+
+const triggerMermaid = () => {
+  nextTick(() => {
+    if (window.mermaid) {
+      try {
+        const containers = document.querySelectorAll('.mermaid')
+        containers.forEach(el => {
+          el.removeAttribute('data-processed')
+          // Bereinige eventuelle <br>-Tags und ziehe den reinen Text
+          el.innerHTML = el.innerHTML.replace(/<br\s*\/?>/gi, '\n')
+          el.textContent = el.textContent
+        })
+
+        const isDark = document.documentElement.classList.contains('dark')
+        window.mermaid.initialize({
+          startOnLoad: false,
+          theme: isDark ? 'dark' : 'default',
+          securityLevel: 'loose'
+        })
+        window.mermaid.run()
+      } catch (err) {
+        console.error('Mermaid render error:', err)
+      }
+    }
+  })
+}
+
+const loadProjectDetails = async () => {
+  if (!props.selectedProject || props.selectedProject === 'All') return
+  isLoadingProjectDetails.value = true
+  try {
+    const res = await fetch(`${props.apiBase}?action=get_project_details&project=${encodeURIComponent(props.selectedProject)}`, {
+      headers: {
+        'X-User-Id': props.currentUser?.id || ''
+      }
+    })
+    if (res.ok) {
+      const data = await res.json()
+      projectDetails.value = {
+        frontmatter: data.frontmatter || { repository_url: '', tech_stack: '', contact_person: '' },
+        body: data.body || '',
+        credentials: data.credentials || []
+      }
+    }
+    
+    await loadWikiPages()
+    await loadWikiPage(currentWikiPageName.value || 'Home')
+    
+  } catch (err) {
+    console.error('Fehler beim Laden der Projektdetails:', err)
+  } finally {
+    isLoadingProjectDetails.value = false
+  }
+}
+
+const saveProjectDetails = async () => {
+  if (!props.selectedProject || props.selectedProject === 'All') return
+  try {
+    const res = await fetch(`${props.apiBase}?action=save_project_details`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-User-Id': props.currentUser?.id || ''
+      },
+      body: JSON.stringify({
+        project: props.selectedProject,
+        frontmatter: projectDetails.value.frontmatter,
+        body: projectDetails.value.body
+      })
+    })
+    if (res.ok) {
+      isEditingProjectDetails.value = false
+    } else {
+      const errData = await res.json()
+      alert(errData.error || 'Fehler beim Speichern der Projektdaten.')
+    }
+  } catch (err) {
+    console.error('Fehler beim Speichern der Projektdetails:', err)
+  }
+}
+
+const saveCredentialsAPI = async (credsList) => {
+  try {
+    const res = await fetch(`${props.apiBase}?action=save_credentials`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-User-Id': props.currentUser?.id || ''
+      },
+      body: JSON.stringify({
+        project: props.selectedProject,
+        credentials: credsList
+      })
+    })
+    if (res.ok) {
+      projectDetails.value.credentials = credsList
+    } else {
+      const errData = await res.json()
+      alert(errData.error || 'Fehler beim Speichern der Zugangsdaten.')
+    }
+  } catch (err) {
+    console.error('Fehler beim Speichern der Zugangsdaten:', err)
+  }
+}
+
+const addCredential = async () => {
+  if (!newCredential.value.environment) {
+    alert('Der Name der Umgebung ist erforderlich.')
+    return
+  }
+  
+  const updatedCreds = [...projectDetails.value.credentials, {
+    ...newCredential.value,
+    id: 'cred_' + Math.random().toString(36).substr(2, 9)
+  }]
+  
+  await saveCredentialsAPI(updatedCreds)
+  
+  newCredential.value = {
+    environment: '',
+    url: '',
+    username: '',
+    password: '',
+    notes: ''
+  }
+}
+
+const removeCredential = async (credId) => {
+  if (!confirm('Möchten Sie diese Zugangsdaten wirklich löschen?')) return
+  const updatedCreds = projectDetails.value.credentials.filter(c => c.id !== credId)
+  await saveCredentialsAPI(updatedCreds)
+}
+
+const togglePasswordVisibility = (id) => {
+  visiblePasswords.value[id] = !visiblePasswords.value[id]
+}
+
+const copyToClipboard = (text, id) => {
+  navigator.clipboard.writeText(text).then(() => {
+    copiedId.value = id
+    setTimeout(() => {
+      copiedId.value = null
+    }, 1500)
+  }).catch(err => {
+    console.error('Fehler beim Kopieren:', err)
+  })
+}
+
+const renderMarkdown = (text) => {
+  if (!text) return '<p class="text-gray-400 dark:text-gray-500 italic">Keine Dokumentation vorhanden. Klicken Sie auf "Bearbeiten", um eine hinzuzufügen.</p>'
+  
+  let html = text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+  
+  // Fenced Code Blocks (Mermaid)
+  html = html.replace(/```mermaid\r?\n([\s\S]*?)\r?\n```/g, '<div class="mermaid">$1</div>')
+  
+  // Andere Fenced Code Blocks
+  html = html.replace(/```(\w*)\r?\n([\s\S]*?)\r?\n```/g, '<pre class="bg-gray-150 dark:bg-black/60 p-3 rounded-lg font-mono text-[11px] overflow-x-auto my-2 border border-gray-205 dark:border-teal-950/20 text-teal-800 dark:text-teal-400">$2</pre>')
+  
+  // Überschriften
+  html = html.replace(/^### (.*?)$/gm, '<h5 class="text-xs font-bold uppercase tracking-wider text-teal-800 dark:text-teal-400 mt-4 mb-1.5">$1</h5>')
+  html = html.replace(/^## (.*?)$/gm, '<h4 class="text-sm font-extrabold text-gray-800 dark:text-gray-200 mt-5 mb-2 border-b border-gray-150 dark:border-teal-950 pb-1">$1</h4>')
+  html = html.replace(/^# (.*?)$/gm, '<h3 class="text-base font-black text-gray-905 dark:text-white mt-6 mb-3">$1</h3>')
+  
+  html = html.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
+  html = html.replace(/\*(.*?)\*/g, '<em>$1</em>')
+  html = html.replace(/`(.*?)`/g, '<code class="bg-gray-100 dark:bg-black/60 px-1.5 py-0.5 rounded text-xs font-mono font-bold text-teal-700 dark:text-teal-400">$1</code>')
+  html = html.replace(/\[(.*?)\]\((.*?)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer" class="text-brand dark:text-dark-brand underline hover:opacity-80 inline-flex items-center gap-0.5">$1 <span class="text-[9px]">↗</span></a>')
+  html = html.replace(/^[-\*] (.*?)$/gm, '<li class="ml-4 list-disc text-xs text-gray-700 dark:text-gray-300">$1</li>')
+  
+  html = html.replace(/\n/g, '<br>')
+  
+  return html
+}
+
 watch([() => props.selectedProject, () => props.workspaceView], () => {
   if (props.workspaceView === 'archive') {
     loadArchivedTasks()
+  } else if (props.workspaceView === 'info') {
+    currentWikiPageName.value = 'Home'
+    isEditingWiki.value = false
+    isEditingProjectDetails.value = false
+    loadProjectDetails()
+    loadProjectWorkLog()
   }
 }, { immediate: true })
 
@@ -520,7 +879,18 @@ const getTaskGanttSpan = (task) => {
               <span>Kommentare</span>
             </button>
           </h2>
-          <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Hier verwalten Sie Aufgaben, Phasen und zeitliche Abläufe des aktuellen Ordners.</p>
+          <p class="text-xs text-gray-500 dark:text-gray-400 mt-1 flex items-center gap-3">
+            <span>Hier verwalten Sie Aufgaben, Phasen und zeitliche Abläufe des aktuellen Ordners.</span>
+            <span v-if="filteredWorkspaceTasks.length > 0" class="text-gray-400 font-bold border-l pl-3 border-gray-200 dark:border-teal-950/40">
+              Gesamtzeit: 
+              <span class="text-gray-700 dark:text-gray-200">
+                {{ formatHoursShort(filteredWorkspaceTasks.reduce((sum, t) => sum + Number(t.frontmatter.spent_hours || 0), 0)) }}
+              </span>
+              <span v-if="filteredWorkspaceTasks.reduce((sum, t) => sum + Number(t.frontmatter.planned_hours || 0), 0) > 0">
+                von {{ formatHoursShort(filteredWorkspaceTasks.reduce((sum, t) => sum + Number(t.frontmatter.planned_hours || 0), 0)) }}
+              </span>
+            </span>
+          </p>
         </div>
 
         <!-- Buttons, view switchers -->
@@ -555,6 +925,14 @@ const getTaskGanttSpan = (task) => {
               class="px-3 py-1.5 rounded-lg flex items-center gap-1.5 cursor-pointer transition-all"
             >
               <Archive class="h-3.5 w-3.5" /> Archiv
+            </button>
+            <button 
+              v-if="selectedProject !== 'All'"
+              @click="emit('setWorkspaceView', 'info')"
+              :class="[workspaceView === 'info' ? 'bg-white dark:bg-dark-surface text-brand dark:text-dark-brand font-bold shadow-xs' : 'text-gray-500 dark:text-gray-400']"
+              class="px-3 py-1.5 rounded-lg flex items-center gap-1.5 cursor-pointer transition-all"
+            >
+              <FileText class="h-3.5 w-3.5" /> Projekt-Info
             </button>
           </div>
 
@@ -1207,6 +1585,441 @@ const getTaskGanttSpan = (task) => {
             </tbody>
           </table>
         </div>
+      </div>
+
+    <!-- PROJECT INFO VIEW -->
+      <div v-if="workspaceView === 'info'" class="bg-white dark:bg-dark-surface border border-gray-200 dark:border-teal-955 rounded-2xl p-6 shadow-xs flex-grow flex flex-col min-w-0 select-none">
+        
+        <!-- Loading State -->
+        <div v-if="isLoadingProjectDetails" class="py-12 text-center text-gray-400">
+          Lade Projektdetails...
+        </div>
+
+        <div v-else class="flex flex-col xl:flex-row gap-6 flex-grow overflow-y-auto select-text">
+          <!-- Left Column: Stammdaten & Doku/Wiki -->
+          <div class="flex-grow flex flex-col gap-6 lg:min-w-[500px]">
+            
+            <!-- Stammdaten-Karte (Edit/View) -->
+            <div class="bg-gray-50/50 dark:bg-black/20 border border-gray-150 dark:border-teal-950/40 rounded-xl p-5 shadow-xs">
+              <div class="flex items-center justify-between mb-4 pb-2 border-b border-gray-200/50 dark:border-teal-950/30">
+                <h4 class="font-extrabold text-sm text-gray-900 dark:text-white flex items-center gap-2">
+                  <FileText class="h-4 w-4 text-brand dark:text-dark-brand" /> Stammdaten & Details
+                </h4>
+                <div class="flex items-center gap-2">
+                  <button 
+                    v-if="isAdmin && !isEditingProjectDetails"
+                    @click="emit('archiveProject', selectedProject)"
+                    class="text-[10px] bg-red-50 hover:bg-red-100 dark:bg-red-955/20 dark:hover:bg-red-950/40 text-red-600 dark:text-red-400 border border-red-200 dark:border-red-900/50 px-2.5 py-1.5 rounded-lg font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                  >
+                    <Archive class="h-3 w-3" /> Projekt archivieren
+                  </button>
+                  <button 
+                    v-if="!isViewer && !isEditingProjectDetails" 
+                    @click="isEditingProjectDetails = true"
+                    class="text-[10px] bg-brand dark:bg-dark-brand hover:bg-brand-hover dark:hover:bg-dark-brand-hover text-white dark:text-black px-2.5 py-1.5 rounded-lg font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                  >
+                    <Edit class="h-3 w-3" /> Bearbeiten
+                  </button>
+                </div>
+              </div>
+
+              <!-- View Modus -->
+              <div v-if="!isEditingProjectDetails" class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                <div>
+                  <span class="text-gray-400 block mb-0.5">Repository URL:</span>
+                  <div class="flex items-center gap-1.5">
+                    <span v-if="projectDetails.frontmatter.repository_url" class="font-mono text-gray-800 dark:text-gray-200 truncate max-w-[200px] md:max-w-xs">
+                      {{ projectDetails.frontmatter.repository_url }}
+                    </span>
+                    <span v-else class="text-gray-450 italic">Nicht hinterlegt</span>
+                    
+                    <button 
+                      v-if="projectDetails.frontmatter.repository_url" 
+                      @click="copyToClipboard(projectDetails.frontmatter.repository_url, 'repo')"
+                      class="text-gray-400 hover:text-brand dark:hover:text-dark-brand p-1 rounded-sm cursor-pointer transition-colors"
+                      title="Kopieren"
+                    >
+                      <Copy class="h-3.5 w-3.5" />
+                    </button>
+                    <a 
+                      v-if="projectDetails.frontmatter.repository_url && projectDetails.frontmatter.repository_url.startsWith('http')" 
+                      :href="projectDetails.frontmatter.repository_url" 
+                      target="_blank" 
+                      rel="noopener noreferrer"
+                      class="text-gray-400 hover:text-brand dark:hover:text-dark-brand p-1 rounded-sm cursor-pointer transition-colors"
+                      title="Öffnen"
+                    >
+                      <ExternalLink class="h-3.5 w-3.5" />
+                    </a>
+                    <span v-if="copiedId === 'repo'" class="text-[9px] text-emerald-600 dark:text-emerald-450 font-bold">Kopiert!</span>
+                  </div>
+                </div>
+
+                <div>
+                  <span class="text-gray-400 block mb-0.5">Tech Stack:</span>
+                  <div class="flex flex-wrap gap-1.5 mt-0.5">
+                    <span 
+                      v-for="tech in (projectDetails.frontmatter.tech_stack ? projectDetails.frontmatter.tech_stack.split(',').map(s=>s.trim()) : [])" 
+                      :key="tech"
+                      class="bg-brand/10 dark:bg-dark-brand/10 text-brand dark:text-dark-brand font-mono font-bold px-2 py-0.5 rounded text-[10px] border border-brand/20 dark:border-dark-brand/20"
+                    >
+                      {{ tech }}
+                    </span>
+                    <span v-if="!projectDetails.frontmatter.tech_stack" class="text-gray-450 italic">Nicht hinterlegt</span>
+                  </div>
+                </div>
+
+                <div class="md:col-span-2">
+                  <span class="text-gray-400 block mb-0.5">Ansprechpartner:</span>
+                  <div class="flex items-center gap-1.5">
+                    <span v-if="projectDetails.frontmatter.contact_person" class="font-semibold text-gray-800 dark:text-gray-200">
+                      {{ projectDetails.frontmatter.contact_person }}
+                    </span>
+                    <span v-else class="text-gray-450 italic">Keine Kontaktperson hinterlegt</span>
+                    
+                    <a 
+                      v-if="projectDetails.frontmatter.contact_person && projectDetails.frontmatter.contact_person.includes('@')"
+                      :href="`mailto:${projectDetails.frontmatter.contact_person.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/)?.[0] || ''}`"
+                      class="text-gray-400 hover:text-brand dark:hover:text-dark-brand p-1 rounded-sm cursor-pointer transition-colors"
+                      title="E-Mail schreiben"
+                    >
+                      ✉️
+                    </a>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Edit Modus -->
+              <div v-else class="space-y-3.5 text-xs">
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div>
+                    <label class="block text-gray-700 dark:text-gray-300 font-bold mb-1">Repository URL</label>
+                    <input 
+                      v-model="projectDetails.frontmatter.repository_url" 
+                      type="text" 
+                      placeholder="https://github.com/user/repo"
+                      class="w-full bg-white dark:bg-black border border-gray-350 dark:border-teal-950 rounded-lg px-2.5 py-1.5 focus:ring-1 focus:ring-brand dark:focus:ring-dark-brand focus:outline-hidden"
+                    />
+                  </div>
+                  <div>
+                    <label class="block text-gray-700 dark:text-gray-300 font-bold mb-1">Tech Stack (kommagetrennt)</label>
+                    <input 
+                      v-model="projectDetails.frontmatter.tech_stack" 
+                      type="text" 
+                      placeholder="Vue 3, Tailwind, PHP"
+                      class="w-full bg-white dark:bg-black border border-gray-350 dark:border-teal-950 rounded-lg px-2.5 py-1.5 focus:ring-1 focus:ring-brand dark:focus:ring-dark-brand focus:outline-hidden"
+                    />
+                  </div>
+                  <div class="md:col-span-2">
+                    <label class="block text-gray-700 dark:text-gray-300 font-bold mb-1">Ansprechpartner / Kontaktperson</label>
+                    <input 
+                      v-model="projectDetails.frontmatter.contact_person" 
+                      type="text" 
+                      placeholder="Name (email@beispiel.de)"
+                      class="w-full bg-white dark:bg-black border border-gray-350 dark:border-teal-955 rounded-lg px-2.5 py-1.5 focus:ring-1 focus:ring-brand dark:focus:ring-dark-brand focus:outline-hidden"
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Dokumentation / Wiki-Karte -->
+            <div class="flex-grow bg-gray-50/50 dark:bg-black/20 border border-gray-150 dark:border-teal-955 rounded-xl p-5 flex flex-col min-h-[400px]">
+              
+              <!-- Header mit Aktionen -->
+              <div class="flex items-center justify-between mb-4 pb-2 border-b border-gray-200/50 dark:border-teal-955/30 flex-shrink-0">
+                <h4 class="font-extrabold text-sm text-gray-900 dark:text-white flex items-center gap-2">
+                  📖 Wiki: <span class="text-brand dark:text-dark-brand font-mono">{{ currentWikiPageName }}</span>
+                </h4>
+                
+                <div v-if="!isViewer" class="flex gap-2">
+                  <!-- Neue Seite anlegen -->
+                  <button 
+                    v-if="!isEditingWiki"
+                    @click="createWikiPage"
+                    class="text-[10px] bg-gray-150 dark:bg-black hover:bg-gray-200 dark:hover:bg-teal-955 text-gray-700 dark:text-gray-300 px-2.5 py-1.5 rounded-lg font-bold flex items-center gap-1 cursor-pointer border border-gray-205 dark:border-teal-955"
+                    title="Wiki-Seite hinzufügen"
+                  >
+                    <Plus class="h-3 w-3" /> Seite+
+                  </button>
+
+                  <!-- Aktuelle Seite löschen (nicht für Home) -->
+                  <button 
+                    v-if="!isEditingWiki && currentWikiPageName !== 'Home'"
+                    @click="deleteWikiPage(currentWikiPageName)"
+                    class="text-[10px] bg-red-50 dark:bg-red-955/20 hover:bg-red-100 dark:hover:bg-red-955/40 text-red-700 dark:text-red-300 px-2.5 py-1.5 rounded-lg font-bold flex items-center gap-1 cursor-pointer border border-red-200/40"
+                    title="Wiki-Seite löschen"
+                  >
+                    <Trash2 class="h-3 w-3" /> Löschen
+                  </button>
+
+                  <!-- Seite bearbeiten -->
+                  <button 
+                    v-if="!isEditingWiki" 
+                    @click="isEditingWiki = true"
+                    class="text-[10px] bg-brand dark:bg-dark-brand hover:bg-brand-hover dark:hover:bg-dark-brand-hover text-white dark:text-black px-2.5 py-1.5 rounded-lg font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                  >
+                    <Edit class="h-3 w-3" /> Bearbeiten
+                  </button>
+                </div>
+              </div>
+
+              <!-- Content Area (Zweigeteilt) -->
+              <div class="flex-grow flex flex-col md:flex-row gap-5 min-h-0">
+                
+                <!-- Links: Seitenleiste für Navigation -->
+                <div class="w-full md:w-44 flex-shrink-0 bg-white/40 dark:bg-black/10 rounded-xl p-3 border border-gray-150 dark:border-teal-955/40 flex flex-col gap-1 max-h-[300px] md:max-h-[450px] overflow-y-auto select-none">
+                  <span class="text-[9px] font-extrabold uppercase tracking-wider text-gray-400 block mb-2 px-1.5">Seiten</span>
+                  <button 
+                    v-for="page in wikiPages" 
+                    :key="page"
+                    @click="!isEditingWiki ? loadWikiPage(page) : alert('Bitte speichern oder brechen Sie das Bearbeiten zuerst ab.')"
+                    :class="[
+                      currentWikiPageName === page 
+                        ? 'bg-brand/10 dark:bg-dark-brand/15 text-brand dark:text-dark-brand font-bold border border-brand/20 dark:border-dark-brand/25' 
+                        : 'text-gray-600 dark:text-gray-400 hover:bg-gray-100/50 dark:hover:bg-black/20 border border-transparent'
+                    ]"
+                    class="text-left px-2 py-1.5 rounded-lg text-xs truncate cursor-pointer transition-all"
+                  >
+                    📄 {{ page }}
+                  </button>
+                </div>
+
+                <!-- Rechts: Text-Viewer / Text-Editor -->
+                <div class="flex-grow flex flex-col min-w-0">
+                  <!-- View Modus -->
+                  <div 
+                    v-if="!isEditingWiki" 
+                    v-html="renderMarkdown(wikiPageContent)"
+                    class="text-xs text-gray-800 dark:text-gray-200 leading-relaxed overflow-y-auto max-h-[450px] select-text"
+                  ></div>
+
+                  <!-- Edit Modus -->
+                  <div v-else class="flex-grow flex flex-col gap-3 h-full">
+                    <textarea 
+                      v-model="wikiPageContent" 
+                      rows="14"
+                      class="flex-grow w-full bg-white dark:bg-black border border-gray-350 dark:border-teal-955 rounded-lg px-3 py-2 text-xs font-mono focus:ring-1 focus:ring-brand dark:focus:ring-dark-brand focus:outline-hidden min-h-[250px]"
+                    ></textarea>
+                    
+                    <div class="flex justify-end gap-2.5 mt-2 flex-shrink-0">
+                      <button 
+                        @click="isEditingWiki = false; loadWikiPage(currentWikiPageName);" 
+                        class="bg-gray-150 dark:bg-black hover:bg-gray-200 dark:hover:bg-teal-955 text-gray-700 dark:text-gray-300 border border-gray-205 dark:border-teal-955 px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer"
+                      >
+                        Abbrechen
+                      </button>
+                      <button 
+                        @click="saveWikiPage" 
+                        class="bg-brand dark:bg-dark-brand hover:bg-brand-hover dark:hover:bg-dark-brand-hover text-white dark:text-black px-4 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                      >
+                        <Save class="h-3.5 w-3.5" /> Speichern
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Project Zeitprotokoll / Work Log -->
+            <div class="bg-gray-50/50 dark:bg-black/20 border border-gray-150 dark:border-teal-950/40 rounded-xl p-5 shadow-xs flex flex-col min-h-[250px]">
+              <div class="flex items-center justify-between mb-4 pb-2 border-b border-gray-200/50 dark:border-teal-950/30">
+                <h4 class="font-extrabold text-sm text-gray-900 dark:text-white flex items-center gap-2">
+                  ⏱️ Projekt-Zeitprotokoll
+                </h4>
+                <span class="text-xs text-gray-400 font-bold tabular-nums">
+                  Gesamt: {{ (() => { const tot = projectWorkLog.reduce((s, e) => s + Number(e.hours || 0), 0); const m=Math.round(tot*60); const h=Math.floor(m/60); const mn=m%65; return h > 0 ? h + 'h ' + (mn > 0 ? mn + 'm' : '') : mn + 'm' })() }}
+                </span>
+              </div>
+              <div v-if="isLoadingProjectWorkLog" class="text-center py-8 text-xs text-gray-400">
+                Lade Zeitprotokoll...
+              </div>
+              <div v-else-if="!projectWorkLog.length" class="text-center py-8 text-xs text-gray-400 italic">
+                Keine Zeiteinträge erfasst.
+              </div>
+              <div v-else class="space-y-2 overflow-y-auto max-h-60 pr-1 flex-grow">
+                <div v-for="entry in projectWorkLog" :key="entry.id"
+                     class="flex items-start gap-2.5 py-2 border-b border-gray-100 dark:border-teal-950/20 last:border-b-0 text-xs">
+                  <!-- Avatar -->
+                  <div class="flex-shrink-0 w-6 h-6 rounded-full bg-brand/10 dark:bg-dark-brand/10 text-brand dark:text-dark-brand flex items-center justify-center text-[10px] font-bold select-none">
+                    {{ getUserName(entry.user_id).split(' ').map(n=>n[0]).join('').toUpperCase().slice(0,2) }}
+                  </div>
+                  <div class="flex-grow min-w-0">
+                    <div class="flex items-center justify-between gap-2 flex-wrap">
+                      <span class="font-semibold text-gray-800 dark:text-gray-200">{{ getUserName(entry.user_id) }}</span>
+                      <span class="text-[10px] text-gray-400">
+                        {{ new Date(entry.created_at || entry.date).toLocaleString('de-DE', {day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}) }}
+                      </span>
+                    </div>
+                    <div class="flex items-baseline gap-1.5 flex-wrap mt-0.5">
+                      <span class="text-[10px] font-mono text-gray-400">{{ entry.task_id }}</span>
+                      <span v-if="entry.description" class="text-[11px] text-gray-500 italic">„{{ entry.description }}"</span>
+                    </div>
+                  </div>
+                  <span class="flex-shrink-0 px-2 py-0.5 bg-brand/5 dark:bg-dark-brand/10 text-brand dark:text-dark-brand rounded font-bold tabular-nums">
+                    {{ (() => { const m=Math.round(Number(entry.hours||0)*60); const h=Math.floor(m/60); const mn=m%60; return h>0&&mn>0?h+'h '+mn+'m':h>0?h+'h':mn+'m' })() }}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+          </div>
+
+          <!-- Right Column: Zugangsdaten (Credentials) - rollengeschützt -->
+          <div v-if="props.currentUser?.role !== 'viewer'" class="w-full xl:w-96 shrink-0 bg-gray-50/50 dark:bg-black/20 border border-gray-150 dark:border-teal-950/40 rounded-xl p-5 flex flex-col gap-4">
+            <div class="pb-2 border-b border-gray-200/50 dark:border-teal-950/30">
+              <h4 class="font-extrabold text-sm text-gray-900 dark:text-white flex items-center gap-2">
+                <Lock class="h-4 w-4 text-brand dark:text-dark-brand" /> Zugangsdaten & Server-Logins
+              </h4>
+            </div>
+
+            <!-- Liste der Zugangsdaten -->
+            <div class="flex-grow overflow-y-auto space-y-3.5 max-h-[400px]">
+              <div 
+                v-for="cred in projectDetails.credentials" 
+                :key="cred.id"
+                class="bg-white dark:bg-dark-surface/50 border border-gray-200 dark:border-teal-955/65 rounded-xl p-4 space-y-2 relative shadow-2xs"
+              >
+                <!-- Lösch-Button für Admins/User -->
+                <button 
+                  @click="removeCredential(cred.id)"
+                  class="absolute top-3.5 right-3.5 text-gray-400 hover:text-red-500 cursor-pointer transition-colors"
+                  title="Löschen"
+                >
+                  <Trash2 class="h-3.5 w-3.5" />
+                </button>
+
+                <!-- Details -->
+                <div class="pr-6">
+                  <span class="font-extrabold text-xs text-gray-900 dark:text-white block truncate">{{ cred.environment }}</span>
+                  <div class="flex items-center gap-1 mt-0.5">
+                    <span v-if="cred.url" class="text-[10px] text-gray-450 truncate max-w-[200px]">{{ cred.url }}</span>
+                    <a 
+                      v-if="cred.url && cred.url.startsWith('http')" 
+                      :href="cred.url" 
+                      target="_blank" 
+                      rel="noopener noreferrer"
+                      class="text-gray-400 hover:text-brand dark:hover:text-dark-brand"
+                    >
+                      <ExternalLink class="h-2.5 w-2.5" />
+                    </a>
+                  </div>
+                </div>
+
+                <div class="space-y-1 pt-1.5 border-t border-gray-100 dark:border-teal-950/30 text-xs">
+                  <!-- Username -->
+                  <div v-if="cred.username" class="flex justify-between items-center gap-2">
+                    <span class="text-gray-400 text-[10px]">User:</span>
+                    <div class="flex items-center gap-1.5">
+                      <span class="font-mono text-gray-800 dark:text-gray-200 font-semibold">{{ cred.username }}</span>
+                      <button 
+                        @click="copyToClipboard(cred.username, cred.id + '_user')"
+                        class="text-gray-400 hover:text-brand dark:hover:text-dark-brand cursor-pointer"
+                        title="Kopieren"
+                      >
+                        <Copy class="h-3 w-3" />
+                      </button>
+                      <span v-if="copiedId === cred.id + '_user'" class="text-[8px] text-emerald-500 font-bold">Kopiert</span>
+                    </div>
+                  </div>
+
+                  <!-- Passwort -->
+                  <div v-if="cred.password" class="flex justify-between items-center gap-2">
+                    <span class="text-gray-400 text-[10px]">Passwort:</span>
+                    <div class="flex items-center gap-1.5">
+                      <span class="font-mono text-gray-800 dark:text-gray-200 font-semibold">
+                        {{ visiblePasswords[cred.id] ? cred.password : '••••••••' }}
+                      </span>
+                      <button 
+                        @click="togglePasswordVisibility(cred.id)"
+                        class="text-gray-400 hover:text-brand dark:hover:text-dark-brand cursor-pointer"
+                        title="Anzeigen"
+                      >
+                        <Eye v-if="!visiblePasswords[cred.id]" class="h-3 w-3" />
+                        <EyeOff v-else class="h-3 w-3" />
+                      </button>
+                      <button 
+                        @click="copyToClipboard(cred.password, cred.id + '_pw')"
+                        class="text-gray-400 hover:text-brand dark:hover:text-dark-brand cursor-pointer"
+                        title="Kopieren"
+                      >
+                        <Copy class="h-3 w-3" />
+                      </button>
+                      <span v-if="copiedId === cred.id + '_pw'" class="text-[8px] text-emerald-500 font-bold">Kopiert</span>
+                    </div>
+                  </div>
+
+                  <!-- Notizen -->
+                  <div v-if="cred.notes" class="mt-1.5 bg-gray-50 dark:bg-black/35 rounded-lg p-2 text-[10px] text-gray-600 dark:text-gray-450 border border-gray-150 dark:border-teal-950/20 leading-relaxed italic">
+                    {{ cred.notes }}
+                  </div>
+                </div>
+              </div>
+
+              <!-- Fallback -->
+              <div v-if="!projectDetails.credentials || projectDetails.credentials.length === 0" class="text-center py-6 text-gray-400 dark:text-gray-500 text-xs italic">
+                Keine Zugangsdaten erfasst.
+              </div>
+            </div>
+
+            <!-- Formular zum Hinzufügen eines Credentials -->
+            <div class="bg-gray-100/50 dark:bg-black/40 border border-gray-150 dark:border-teal-950/40 rounded-xl p-4.5 space-y-3">
+              <span class="font-extrabold text-[11px] uppercase tracking-wider text-gray-500 dark:text-gray-400 block mb-1">Neuen Zugang hinzufügen</span>
+              
+              <div class="space-y-2.5 text-xs">
+                <div>
+                  <input 
+                    v-model="newCredential.environment" 
+                    type="text" 
+                    placeholder="Umgebung/Dienst (z.B. FTP, Staging DB)*"
+                    class="w-full bg-white dark:bg-black border border-gray-350 dark:border-teal-950 rounded-lg px-2.5 py-1.5 focus:ring-1 focus:ring-brand dark:focus:ring-dark-brand focus:outline-hidden"
+                  />
+                </div>
+                <div>
+                  <input 
+                    v-model="newCredential.url" 
+                    type="text" 
+                    placeholder="Host/URL (z.B. dev.server.de)"
+                    class="w-full bg-white dark:bg-black border border-gray-350 dark:border-teal-950 rounded-lg px-2.5 py-1.5 focus:ring-1 focus:ring-brand dark:focus:ring-dark-brand focus:outline-hidden"
+                  />
+                </div>
+                <div>
+                  <input 
+                    v-model="newCredential.username" 
+                    type="text" 
+                    placeholder="Benutzername"
+                    class="w-full bg-white dark:bg-black border border-gray-350 dark:border-teal-950 rounded-lg px-2.5 py-1.5 focus:ring-1 focus:ring-brand dark:focus:ring-dark-brand focus:outline-hidden"
+                  />
+                </div>
+                <div>
+                  <input 
+                    v-model="newCredential.password" 
+                    type="password" 
+                    placeholder="Passwort"
+                    class="w-full bg-white dark:bg-black border border-gray-350 dark:border-teal-950 rounded-lg px-2.5 py-1.5 focus:ring-1 focus:ring-brand dark:focus:ring-dark-brand focus:outline-hidden"
+                  />
+                </div>
+                <div>
+                  <textarea 
+                    v-model="newCredential.notes" 
+                    rows="2"
+                    placeholder="Zusätzliche Notizen (z.B. Port, SSH Key)"
+                    class="w-full bg-white dark:bg-black border border-gray-350 dark:border-teal-950 rounded-lg px-2.5 py-1.5 focus:ring-1 focus:ring-brand dark:focus:ring-dark-brand focus:outline-hidden"
+                  ></textarea>
+                </div>
+                
+                <button 
+                  @click="addCredential"
+                  class="w-full bg-brand dark:bg-dark-brand hover:bg-brand-hover dark:hover:bg-dark-brand-hover text-white dark:text-black py-2 rounded-lg font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors shadow-2xs"
+                >
+                  <Plus class="h-3.5 w-3.5" /> Zugang speichern
+                </button>
+              </div>
+            </div>
+
+          </div>
+        </div>
+
       </div>
     </main>
 

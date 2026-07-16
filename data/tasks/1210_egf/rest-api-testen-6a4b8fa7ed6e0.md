@@ -1,10 +1,12 @@
 ---
-title: "Ordner aufräumen"
+title: "REST-APi testen"
 status: "todo"
 priority: "medium"
 due_date: ""
 assignee_user: ""
 assignee_team: ""
+assignee_users: ""
+assignee_teams: ""
 subtasks: "[]"
 planned_hours: "0"
 spent_hours: "0"

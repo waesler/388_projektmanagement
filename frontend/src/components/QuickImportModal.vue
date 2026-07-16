@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted, watch } from 'vue'
+import { ref, onMounted, watch, computed } from 'vue'
 import { 
   X, 
   FileText, 
@@ -307,9 +307,20 @@ const importEmailAsTask = async (email) => {
   }
 }
 
+const absoluteApiBase = computed(() => {
+  if (!props.apiBase) return ''
+  if (props.apiBase.startsWith('http://') || props.apiBase.startsWith('https://')) {
+    return props.apiBase
+  }
+  if (typeof window !== 'undefined') {
+    return window.location.origin + props.apiBase
+  }
+  return props.apiBase
+})
+
 const getCurlSnippet = () => {
   const cleanProj = selectedProject.value || '100001_Posteingang'
-  return `curl -X POST "${props.apiBase}?action=quick_create_task" \\
+  return `curl -X POST "${absoluteApiBase.value}?action=quick_create_task" \\
   -H "Content-Type: application/json" \\
   -H "X-User-Id: ${props.currentUser?.id || 'u_luis'}" \\
   -d '{
@@ -322,7 +333,7 @@ const getCurlSnippet = () => {
 }
 
 const getExportCurlSnippet = () => {
-  return `curl -X GET "${props.apiBase}?action=export_work_logs&format=csv" \\
+  return `curl -X GET "${absoluteApiBase.value}?action=export_work_logs&format=csv" \\
   -H "X-User-Id: ${props.currentUser?.id || 'u_luis'}" \\
   -o arbeitszeiten_export.csv`
 }

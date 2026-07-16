@@ -1,47 +1,62 @@
 <script setup>
 import { ref } from 'vue'
-import { ShieldAlert, User, CheckCircle } from 'lucide-vue-next'
+import { ShieldAlert, CheckCircle } from 'lucide-vue-next'
 
 const props = defineProps({
-  users: Array
+  users: Array,
+  apiBase: String
 })
 
 const emit = defineEmits(['login'])
 
 const selectedUserId = ref('')
 const typedInput = ref('')
+const passwordInput = ref('')
 const loginError = ref('')
 
-const handleLogin = () => {
+const handleLogin = async () => {
   loginError.value = ''
   
-  // 1. If selected from dropdown
+  let userEmailOrId = ''
   if (selectedUserId.value) {
     const user = props.users.find(u => u.id === selectedUserId.value)
     if (user) {
-      emit('login', user)
-      return
+      userEmailOrId = user.email || user.id
     }
+  } else {
+    userEmailOrId = typedInput.value.trim()
   }
-  
-  // 2. If typed name or email
-  const typed = typedInput.value.trim()
-  if (typed) {
-    // Try to match by name or email or ID (case-insensitive)
-    const user = props.users.find(u => 
-      u.id.toLowerCase() === typed.toLowerCase() ||
-      u.name.toLowerCase() === typed.toLowerCase() ||
-      u.email.toLowerCase() === typed.toLowerCase()
-    )
-    if (user) {
-      emit('login', user)
-    } else {
-      loginError.value = 'Benutzer nicht gefunden. Bitte wählen Sie ein Profil aus oder geben Sie einen gültigen Namen/E-Mail ein.'
-    }
+
+  if (!userEmailOrId) {
+    loginError.value = 'Bitte wählen Sie ein Profil aus oder geben Sie Ihren Namen/E-Mail ein.'
     return
   }
-  
-  loginError.value = 'Bitte wählen Sie ein Profil aus oder geben Sie Ihren Namen/E-Mail ein.'
+
+  if (!passwordInput.value) {
+    loginError.value = 'Bitte geben Sie Ihr Passwort ein.'
+    return
+  }
+
+  try {
+    const res = await fetch(`${props.apiBase}?action=login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: userEmailOrId,
+        password: passwordInput.value
+      })
+    })
+    
+    const data = await res.json()
+    if (res.ok && data.success) {
+      emit('login', data.user, data.pb_token)
+    } else {
+      loginError.value = data.error || 'Ungültiges Passwort oder Benutzer nicht gefunden.'
+    }
+  } catch (err) {
+    console.error('Login request failed:', err)
+    loginError.value = 'Verbindung zum Authentifizierungsserver fehlgeschlagen.'
+  }
 }
 </script>
 
@@ -64,7 +79,7 @@ const handleLogin = () => {
       <p class="text-xs text-gray-400 font-medium mb-8 text-center">Melden Sie sich an, um auf die inhouse Projektverwaltung zuzugreifen.</p>
 
       <!-- Form -->
-      <form @submit.prevent="handleLogin" class="w-full space-y-6">
+      <form @submit.prevent="handleLogin" class="w-full space-y-5">
         
         <!-- Error message -->
         <div v-if="loginError" class="p-3.5 bg-red-950/20 border border-red-900/50 text-red-400 rounded-xl text-xs flex items-start gap-2.5">
@@ -74,7 +89,7 @@ const handleLogin = () => {
 
         <!-- Dropdown Selector -->
         <div>
-          <label class="block text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-2">Profil auswählen</label>
+          <label class="block text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-2">Mitarbeiter-Konto auswählen</label>
           <div class="relative">
             <select 
               v-model="selectedUserId"
@@ -89,7 +104,7 @@ const handleLogin = () => {
           </div>
         </div>
 
-        <div class="flex items-center my-4">
+        <div class="flex items-center my-2">
           <div class="flex-grow border-t border-teal-950/50"></div>
           <span class="mx-3 text-[10px] font-bold text-gray-500 uppercase">Oder</span>
           <div class="flex-grow border-t border-teal-950/50"></div>
@@ -97,13 +112,27 @@ const handleLogin = () => {
 
         <!-- Manual text input -->
         <div>
-          <label class="block text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-2">Name oder E-Mail eingeben</label>
+          <label class="block text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-2">E-Mail oder Benutzername</label>
           <div class="relative">
             <input 
               v-model="typedInput"
               type="text"
               @input="selectedUserId = ''"
-              placeholder="z.B. Luis oder luis@smallcompany.com"
+              placeholder="z.B. luis@smallcompany.com"
+              class="w-full border border-teal-950 bg-black/60 rounded-xl px-4 py-3 text-xs focus:ring-2 focus:ring-dark-brand/20 focus:border-dark-brand focus:outline-hidden text-gray-200"
+            >
+          </div>
+        </div>
+
+        <!-- Password input -->
+        <div>
+          <label class="block text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-2">Passwort</label>
+          <div class="relative">
+            <input 
+              v-model="passwordInput"
+              type="password"
+              required
+              placeholder="Geben Sie Ihr Passwort ein"
               class="w-full border border-teal-950 bg-black/60 rounded-xl px-4 py-3 text-xs focus:ring-2 focus:ring-dark-brand/20 focus:border-dark-brand focus:outline-hidden text-gray-200"
             >
           </div>
@@ -115,14 +144,14 @@ const handleLogin = () => {
           class="w-full bg-brand dark:bg-dark-brand hover:bg-brand-hover dark:hover:bg-dark-brand-hover text-white dark:text-black font-bold py-3.5 px-4 rounded-xl text-xs shadow-md transition-all select-none cursor-pointer flex items-center justify-center gap-2"
         >
           <CheckCircle class="h-4.5 w-4.5" />
-          <span>Als Mitarbeiter anmelden</span>
+          <span>Sicher anmelden</span>
         </button>
 
       </form>
 
       <!-- Bottom Info -->
-      <p class="text-[10px] text-gray-500 font-medium mt-8 text-center select-none">
-        Internes Portal • Keine Passworteingabe erforderlich
+      <p class="text-[10px] text-gray-550 font-medium mt-6 text-center select-none">
+        Internes Portal • Gesichert durch PocketBase Authentifizierung
       </p>
 
     </div>

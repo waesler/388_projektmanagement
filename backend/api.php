@@ -14,7 +14,7 @@ define('TEAMS_FILE', dirname(__DIR__) . '/data/teams.json');
 define('NOTIFICATIONS_FILE', dirname(__DIR__) . '/data/notifications.json');
 define('WORK_LOG_FILE', dirname(__DIR__) . '/data/work_log.json');
 
-function log_work_time($user_id, $task_id, $project, $hours) {
+function log_work_time($user_id, $task_id, $project, $hours, $description = '') {
     if ($hours <= 0.0) return;
     $log = [];
     if (file_exists(WORK_LOG_FILE)) {
@@ -26,6 +26,7 @@ function log_work_time($user_id, $task_id, $project, $hours) {
         'task_id' => $task_id,
         'project' => $project,
         'hours' => $hours,
+        'description' => $description,
         'date' => date('Y-m-d'),
         'created_at' => date('Y-m-d H:i:s')
     ];
@@ -63,6 +64,79 @@ function get_teams() {
 
 function save_teams($teams) {
     return file_put_contents(TEAMS_FILE, json_encode($teams, JSON_PRETTY_PRINT)) !== false;
+}
+
+function get_encryption_key() {
+    $key_file = dirname(__DIR__) . '/data/secret_key.txt';
+    if (!file_exists($key_file)) {
+        $key = bin2hex(random_bytes(16));
+        file_put_contents($key_file, $key);
+    } else {
+        $key = trim(file_get_contents($key_file));
+    }
+    return $key;
+}
+
+function encrypt_password($password) {
+    if (empty($password)) return '';
+    $key = get_encryption_key();
+    $iv = random_bytes(16);
+    $encrypted = openssl_encrypt($password, 'aes-256-cbc', $key, 0, $iv);
+    return base64_encode($iv) . '::' . $encrypted;
+}
+
+function decrypt_password($encrypted_data) {
+    if (empty($encrypted_data)) return '';
+    $key = get_encryption_key();
+    $parts = explode('::', $encrypted_data, 2);
+    if (count($parts) === 2) {
+        $iv = base64_decode($parts[0]);
+        $encrypted = $parts[1];
+        return openssl_decrypt($encrypted, 'aes-256-cbc', $key, 0, $iv);
+    }
+    return '';
+}
+
+function parse_md_project($filepath) {
+    if (!file_exists($filepath)) {
+        return null;
+    }
+    $content = file_get_contents($filepath);
+    $pattern = '/^---\r?\n(.*?)\r?\n---\r?\n(.*)/s';
+    
+    $frontmatter = [];
+    $body = $content;
+    
+    if (preg_match($pattern, $content, $matches)) {
+        $frontmatter_str = $matches[1];
+        $body = $matches[2];
+        
+        $lines = explode("\n", $frontmatter_str);
+        foreach ($lines as $line) {
+            $parts = explode(":", $line, 2);
+            if (count($parts) === 2) {
+                $key = trim($parts[0]);
+                $value = trim($parts[1]);
+                $value = preg_replace('/^["\']|["\']$/', '', $value);
+                $frontmatter[$key] = $value;
+            }
+        }
+    }
+    
+    return [
+        'frontmatter' => $frontmatter,
+        'body' => trim($body)
+    ];
+}
+
+function save_md_project($filepath, $frontmatter, $body) {
+    $str = "---\n";
+    foreach ($frontmatter as $key => $value) {
+        $str .= "$key: \"$value\"\n";
+    }
+    $str .= "---\n";
+    $str .= $body;
+    return file_put_contents($filepath, $str) !== false;
 }
 
 // Utility: parse markdown task file
@@ -242,6 +316,9 @@ function get_all_subdirs($dir, $base_dir = '') {
         if ($file === '.' || $file === '..') {
             continue;
         }
+        if ($file === '_wiki') {
+            continue;
+        }
         $path = $dir . '/' . $file;
         if (is_dir($path)) {
             $rel_path = $base_dir ? $base_dir . '/' . $file : $file;
@@ -265,6 +342,9 @@ function get_all_tasks_recursive($dir, $base_dir = '') {
     $files = scandir($dir);
     foreach ($files as $file) {
         if ($file === '.' || $file === '..') {
+            continue;
+        }
+        if ($file === '_wiki') {
             continue;
         }
         $path = $dir . '/' . $file;
@@ -308,19 +388,19 @@ function get_user_role_from_header() {
 $action = $_GET['action'] ?? '';
 $input = json_decode(file_get_contents('php://input'), true) ?? $_POST;
 
-// Enforce RBAC
 $write_actions = [
     'save_task', 'delete_task', 'create_project', 
     'add_task_comment', 'add_comment', 
     'save_user', 'delete_user', 'save_team', 'delete_team',
     'bulk_create_tasks', 'quick_create_task', 'archive_email',
     'bulk_move_tasks', 'bulk_copy_tasks', 'bulk_update_tasks',
-    'archive_task'
+    'archive_task', 'save_project_details', 'save_credentials',
+    'save_wiki_page', 'delete_wiki_page', 'archive_project', 'unarchive_project', 'edit_work_log'
 ];
 
 $admin_only_actions = [
     'save_user', 'delete_user', 'save_team', 'delete_team',
-    'archive_task', 'download_backup'
+    'archive_task', 'download_backup', 'archive_project', 'unarchive_project'
 ];
 
 if (in_array($action, $write_actions)) {
@@ -339,7 +419,330 @@ if (in_array($action, $write_actions)) {
 
 switch ($action) {
     case 'list_projects':
-        echo json_encode(['projects' => get_all_subdirs(DATA_DIR)]);
+        $show_archived = isset($_GET['show_archived']) && $_GET['show_archived'] === 'true';
+        $subdirs = get_all_subdirs(DATA_DIR);
+        $filtered_dirs = [];
+        foreach ($subdirs as $dir) {
+            $proj_md_file = DATA_DIR . '/' . $dir . '/_project.md';
+            $is_archived = false;
+            if (file_exists($proj_md_file)) {
+                $parsed = parse_md_project($proj_md_file);
+                if ($parsed && isset($parsed['frontmatter']['archived']) && $parsed['frontmatter']['archived'] === 'true') {
+                    $is_archived = true;
+                }
+            }
+            if ($show_archived) {
+                if ($is_archived) {
+                    $filtered_dirs[] = $dir;
+                }
+            } else {
+                if (!$is_archived) {
+                    $filtered_dirs[] = $dir;
+                }
+            }
+        }
+        echo json_encode(['projects' => $filtered_dirs]);
+        break;
+
+    case 'archive_project':
+        $project = trim($input['project'] ?? '');
+        if (empty($project)) {
+            http_response_code(400);
+            echo json_encode(['error' => 'Projektname ist erforderlich.']);
+            exit;
+        }
+        $project_dir = DATA_DIR . '/' . $project;
+        if (!is_dir($project_dir)) {
+            http_response_code(404);
+            echo json_encode(['error' => 'Projekt nicht gefunden.']);
+            exit;
+        }
+        
+        $project_md_file = $project_dir . '/_project.md';
+        $frontmatter = [];
+        $body = '';
+        if (file_exists($project_md_file)) {
+            $parsed = parse_md_project($project_md_file);
+            if ($parsed) {
+                $frontmatter = $parsed['frontmatter'] ?? [];
+                $body = $parsed['body'] ?? '';
+            }
+        }
+        $frontmatter['archived'] = 'true';
+        if (save_md_project($project_md_file, $frontmatter, $body)) {
+            echo json_encode(['success' => true]);
+        } else {
+            http_response_code(500);
+            echo json_encode(['error' => 'Fehler beim Archivieren des Projekts.']);
+        }
+        break;
+
+    case 'unarchive_project':
+        $project = trim($input['project'] ?? '');
+        if (empty($project)) {
+            http_response_code(400);
+            echo json_encode(['error' => 'Projektname ist erforderlich.']);
+            exit;
+        }
+        $project_dir = DATA_DIR . '/' . $project;
+        if (!is_dir($project_dir)) {
+            http_response_code(404);
+            echo json_encode(['error' => 'Projekt nicht gefunden.']);
+            exit;
+        }
+        
+        $project_md_file = $project_dir . '/_project.md';
+        $frontmatter = [];
+        $body = '';
+        if (file_exists($project_md_file)) {
+            $parsed = parse_md_project($project_md_file);
+            if ($parsed) {
+                $frontmatter = $parsed['frontmatter'] ?? [];
+                $body = $parsed['body'] ?? '';
+            }
+        }
+        $frontmatter['archived'] = 'false';
+        if (save_md_project($project_md_file, $frontmatter, $body)) {
+            echo json_encode(['success' => true]);
+        } else {
+            http_response_code(500);
+            echo json_encode(['error' => 'Fehler beim Dearchivieren des Projekts.']);
+        }
+        break;
+
+    case 'get_project_details':
+        $project = trim($_GET['project'] ?? '');
+        if (empty($project)) {
+            http_response_code(400);
+            echo json_encode(['error' => 'Projektname ist erforderlich.']);
+            exit;
+        }
+        
+        $project_dir = DATA_DIR . '/' . $project;
+        if (!is_dir($project_dir)) {
+            http_response_code(404);
+            echo json_encode(['error' => 'Projekt nicht gefunden.']);
+            exit;
+        }
+        
+        // 1. Lese _project.md
+        $project_md_file = $project_dir . '/_project.md';
+        $frontmatter = [
+            'repository_url' => '',
+            'tech_stack' => '',
+            'contact_person' => ''
+        ];
+        $body = '';
+        if (file_exists($project_md_file)) {
+            $parsed = parse_md_project($project_md_file);
+            if ($parsed) {
+                $frontmatter = array_merge($frontmatter, $parsed['frontmatter']);
+                $body = $parsed['body'];
+            }
+        }
+        
+        // 2. Lese _credentials.json (rollenabhängig)
+        $role = get_user_role_from_header();
+        $credentials = [];
+        if ($role !== 'viewer') {
+            $creds_file = $project_dir . '/_credentials.json';
+            if (file_exists($creds_file)) {
+                $raw_creds = json_decode(file_get_contents($creds_file), true) ?? [];
+                foreach ($raw_creds as $c) {
+                    $c['password'] = isset($c['password_encrypted']) ? decrypt_password($c['password_encrypted']) : '';
+                    $credentials[] = $c;
+                }
+            }
+        }
+        
+        echo json_encode([
+            'frontmatter' => $frontmatter,
+            'body' => $body,
+            'credentials' => $credentials
+        ]);
+        break;
+
+    case 'save_project_details':
+        $project = trim($input['project'] ?? '');
+        $frontmatter = $input['frontmatter'] ?? [];
+        $body = trim($input['body'] ?? '');
+        
+        if (empty($project)) {
+            http_response_code(400);
+            echo json_encode(['error' => 'Projektname ist erforderlich.']);
+            exit;
+        }
+        
+        $project_dir = DATA_DIR . '/' . $project;
+        if (!is_dir($project_dir)) {
+            http_response_code(404);
+            echo json_encode(['error' => 'Projekt nicht gefunden.']);
+            exit;
+        }
+        
+        $project_md_file = $project_dir . '/_project.md';
+        if (save_md_project($project_md_file, $frontmatter, $body)) {
+            echo json_encode(['success' => true]);
+        } else {
+            http_response_code(500);
+            echo json_encode(['error' => 'Fehler beim Speichern der Projektdaten.']);
+        }
+        break;
+
+    case 'save_credentials':
+        $project = trim($input['project'] ?? '');
+        $credentials_input = $input['credentials'] ?? [];
+        
+        if (empty($project)) {
+            http_response_code(400);
+            echo json_encode(['error' => 'Projektname ist erforderlich.']);
+            exit;
+        }
+        
+        $project_dir = DATA_DIR . '/' . $project;
+        if (!is_dir($project_dir)) {
+            http_response_code(404);
+            echo json_encode(['error' => 'Projekt nicht gefunden.']);
+            exit;
+        }
+        
+        $creds_file = $project_dir . '/_credentials.json';
+        $to_save = [];
+        foreach ($credentials_input as $c) {
+            $id = $c['id'] ?? 'cred_' . uniqid() . '_' . rand(100, 999);
+            $environment = trim($c['environment'] ?? '');
+            $url = trim($c['url'] ?? '');
+            $username = trim($c['username'] ?? '');
+            $password = $c['password'] ?? '';
+            $notes = trim($c['notes'] ?? '');
+            
+            $to_save[] = [
+                'id' => $id,
+                'environment' => $environment,
+                'url' => $url,
+                'username' => $username,
+                'password_encrypted' => encrypt_password($password),
+                'notes' => $notes
+            ];
+        }
+        
+        if (file_put_contents($creds_file, json_encode($to_save, JSON_PRETTY_PRINT)) !== false) {
+            echo json_encode(['success' => true]);
+        } else {
+            http_response_code(500);
+            echo json_encode(['error' => 'Fehler beim Speichern der Zugangsdaten.']);
+        }
+        break;
+
+    case 'list_wiki_pages':
+        $project = trim($_GET['project'] ?? '');
+        if (empty($project)) {
+            http_response_code(400);
+            echo json_encode(['error' => 'Projektname ist erforderlich.']);
+            exit;
+        }
+        
+        $wiki_dir = DATA_DIR . '/' . $project . '/_wiki';
+        if (!is_dir($wiki_dir)) {
+            mkdir($wiki_dir, 0777, true);
+        }
+        
+        // Erzeuge eine Standardseite, falls leer
+        $home_file = $wiki_dir . '/Home.md';
+        if (!file_exists($home_file)) {
+            $default_content = "# Willkommen im Wiki\n\nHier können Sie Dokumentationen für Ihr Projekt hinterlegen.\n\n## Erste Schritte\n- Klicken Sie auf \"Bearbeiten\", um diese Seite anzupassen.\n- Erstellen Sie neue Seiten im Menü links.\n\n## Diagramme mit Mermaid\nSie können Diagramme direkt in Ihre Dokumentation einbetten! Nutzen Sie dafür einen Fenced Code Block mit der Kennung `mermaid`:\n\n```mermaid\ngraph TD\n    A[Start] --> B(Prozess)\n    B --> C{Entscheidung}\n    C -->|Ja| D[Ergebnis 1]\n    C -->|Nein| E[Ergebnis 2]\n```\n";
+            file_put_contents($home_file, $default_content);
+        }
+        
+        $pages = [];
+        $files = scandir($wiki_dir);
+        foreach ($files as $file) {
+            if ($file === '.' || $file === '..') continue;
+            if (pathinfo($file, PATHINFO_EXTENSION) === 'md') {
+                $pages[] = pathinfo($file, PATHINFO_FILENAME);
+            }
+        }
+        
+        sort($pages);
+        echo json_encode(['pages' => $pages]);
+        break;
+
+    case 'get_wiki_page':
+        $project = trim($_GET['project'] ?? '');
+        $page = slugify(trim($_GET['page'] ?? 'Home'));
+        if (empty($project) || empty($page)) {
+            http_response_code(400);
+            echo json_encode(['error' => 'Projektname und Seitenname sind erforderlich.']);
+            exit;
+        }
+        
+        $filepath = DATA_DIR . '/' . $project . '/_wiki/' . $page . '.md';
+        if (!file_exists($filepath)) {
+            http_response_code(404);
+            echo json_encode(['error' => 'Seite nicht gefunden.']);
+            exit;
+        }
+        
+        echo json_encode([
+            'page' => $page,
+            'body' => file_get_contents($filepath)
+        ]);
+        break;
+
+    case 'save_wiki_page':
+        $project = trim($input['project'] ?? '');
+        $page = slugify(trim($input['page'] ?? 'Home'));
+        $body = $input['body'] ?? '';
+        
+        if (empty($project) || empty($page)) {
+            http_response_code(400);
+            echo json_encode(['error' => 'Projektname und Seitenname sind erforderlich.']);
+            exit;
+        }
+        
+        $wiki_dir = DATA_DIR . '/' . $project . '/_wiki';
+        if (!is_dir($wiki_dir)) {
+            mkdir($wiki_dir, 0777, true);
+        }
+        
+        $filepath = $wiki_dir . '/' . $page . '.md';
+        if (file_put_contents($filepath, $body) !== false) {
+            echo json_encode(['success' => true]);
+        } else {
+            http_response_code(500);
+            echo json_encode(['error' => 'Fehler beim Speichern der Wiki-Seite.']);
+        }
+        break;
+
+    case 'delete_wiki_page':
+        $project = trim($input['project'] ?? '');
+        $page = slugify(trim($input['page'] ?? ''));
+        
+        if (empty($project) || empty($page)) {
+            http_response_code(400);
+            echo json_encode(['error' => 'Projektname und Seitenname sind erforderlich.']);
+            exit;
+        }
+        
+        if ($page === 'home' || $page === 'Home') {
+            http_response_code(400);
+            echo json_encode(['error' => 'Die Startseite (Home) kann nicht gelöscht werden.']);
+            exit;
+        }
+        
+        $filepath = DATA_DIR . '/' . $project . '/_wiki/' . $page . '.md';
+        if (!file_exists($filepath)) {
+            http_response_code(404);
+            echo json_encode(['error' => 'Seite nicht gefunden.']);
+            exit;
+        }
+        
+        if (unlink($filepath)) {
+            echo json_encode(['success' => true]);
+        } else {
+            http_response_code(500);
+            echo json_encode(['error' => 'Fehler beim Löschen der Wiki-Seite.']);
+        }
         break;
 
     case 'list_tasks':
@@ -427,6 +830,7 @@ switch ($action) {
         $spent_hours = isset($input['spent_hours']) ? (float)$input['spent_hours'] : 0.0;
         $timer_start = trim($input['timer_start'] ?? '');
         $user_id = trim($input['user_id'] ?? '');
+        $work_log_description = trim($input['work_log_description'] ?? '');
         
         // Handle subtasks parsing/encoding
         $subtasks = $input['subtasks'] ?? [];
@@ -468,7 +872,7 @@ switch ($action) {
         
         // Log work time if spent hours increased
         if ($spent_hours > $old_spent_hours && !empty($user_id)) {
-            log_work_time($user_id, $id, $project, $spent_hours - $old_spent_hours);
+            log_work_time($user_id, $id, $project, $spent_hours - $old_spent_hours, $work_log_description);
         }
  
         // If project changed, check and delete old file
@@ -796,7 +1200,104 @@ switch ($action) {
 
     // Users administration endpoints
     case 'list_users':
-        echo json_encode(['users' => get_users()]);
+        $users = get_users();
+        // Strip encrypted passwords for safety in user lists
+        foreach ($users as &$u) {
+            unset($u['password_encrypted']);
+        }
+        echo json_encode(['users' => $users]);
+        break;
+
+    case 'login':
+        $username = trim($input['username'] ?? '');
+        $password = trim($input['password'] ?? '');
+
+        if (empty($username) || empty($password)) {
+            http_response_code(400);
+            echo json_encode(['error' => 'Username/Email und Passwort sind erforderlich.']);
+            exit;
+        }
+
+        $users = get_users();
+        $matched_user = null;
+
+        foreach ($users as $u) {
+            if (strcasecmp($u['id'], $username) === 0 || strcasecmp($u['email'], $username) === 0 || strcasecmp($u['name'], $username) === 0) {
+                $matched_user = $u;
+                break;
+            }
+        }
+
+        if (!$matched_user) {
+            http_response_code(401);
+            echo json_encode(['error' => 'Benutzer wurde nicht gefunden.']);
+            exit;
+        }
+
+        // Verify password
+        $stored_encrypted = $matched_user['password_encrypted'] ?? '';
+        $decrypted = decrypt_password($stored_encrypted);
+
+        // Fallback: If no password is set yet (migration state), let them in if password matches user ID or is empty
+        $login_ok = false;
+        if (empty($stored_encrypted)) {
+            $login_ok = true; // Let them log in first time to set password
+        } elseif ($decrypted === $password) {
+            $login_ok = true;
+        }
+
+        if ($login_ok) {
+            unset($matched_user['password_encrypted']);
+            // Generate a simple token containing the user ID for simplicity
+            $token = base64_encode(json_encode(['user_id' => $matched_user['id'], 'role' => $matched_user['role'], 'exp' => time() + 86400]));
+            echo json_encode([
+                'success' => true,
+                'user' => $matched_user,
+                'pb_token' => $token
+            ]);
+        } else {
+            http_response_code(401);
+            echo json_encode(['error' => 'Ungueltiges Passwort. Bitte versuchen Sie es erneut.']);
+        }
+        break;
+
+    case 'change_password':
+        $user_id = get_user_role_from_header(); // This retrieves user ID or role, let's explicitly get the X-User-Id header:
+        if (isset($_SERVER['HTTP_X_USER_ID'])) {
+            $user_id = $_SERVER['HTTP_X_USER_ID'];
+        }
+        $old_pass = $input['old_password'] ?? '';
+        $new_pass = $input['new_password'] ?? '';
+
+        if (empty($user_id) || empty($new_pass)) {
+            http_response_code(400);
+            echo json_encode(['error' => 'Benutzer-ID und neues Passwort sind erforderlich.']);
+            exit;
+        }
+
+        $users = get_users();
+        $updated = false;
+        foreach ($users as &$u) {
+            if ($u['id'] === $user_id) {
+                $stored_encrypted = $u['password_encrypted'] ?? '';
+                $decrypted = decrypt_password($stored_encrypted);
+                if (!empty($stored_encrypted) && $decrypted !== $old_pass) {
+                    http_response_code(400);
+                    echo json_encode(['error' => 'Das alte Passwort ist nicht korrekt.']);
+                    exit;
+                }
+                $u['password_encrypted'] = encrypt_password($new_pass);
+                $updated = true;
+                break;
+            }
+        }
+
+        if ($updated && save_users($users)) {
+            echo json_encode(['success' => true]);
+        } else {
+            http_response_code(500);
+            echo json_encode(['error' => 'Konnte das Passwort nicht speichern.']);
+        }
         break;
 
     case 'save_user':
@@ -804,6 +1305,7 @@ switch ($action) {
         $name = trim($input['name'] ?? '');
         $role = trim($input['role'] ?? 'user');
         $email = trim($input['email'] ?? '');
+        $password = trim($input['password'] ?? '');
 
         if (empty($name)) {
             http_response_code(400);
@@ -815,18 +1317,23 @@ switch ($action) {
         
         if (empty($id)) {
             $id = 'u_' . slugify($name) . '_' . uniqid();
-            $users[] = [
+            $new_user = [
                 'id' => $id,
                 'name' => $name,
                 'role' => $role,
-                'email' => $email
+                'email' => $email,
+                'password_encrypted' => encrypt_password($password ? $password : 'start123')
             ];
+            $users[] = $new_user;
         } else {
             foreach ($users as &$user) {
                 if ($user['id'] === $id) {
                     $user['name'] = $name;
                     $user['role'] = $role;
                     $user['email'] = $email;
+                    if (!empty($password)) {
+                        $user['password_encrypted'] = encrypt_password($password);
+                    }
                     break;
                 }
             }
@@ -1250,6 +1757,141 @@ switch ($action) {
         echo json_encode(['success' => true, 'count' => $updated_count]);
         break;
 
+    case 'get_project_work_log':
+        // Returns all work log entries for a given project (admin sees all, user sees own)
+        $project = trim($_GET['project'] ?? '');
+        $requesting_role = get_user_role_from_header();
+        $requesting_user_id = trim($_SERVER['HTTP_X_USER_ID'] ?? '');
+        if (empty($project)) {
+            http_response_code(400);
+            echo json_encode(['error' => 'project is required']);
+            exit;
+        }
+        $log = [];
+        if (file_exists(WORK_LOG_FILE)) {
+            $log = json_decode(file_get_contents(WORK_LOG_FILE), true) ?? [];
+        }
+        $filtered = array_values(array_filter($log, function($entry) use ($project, $requesting_role, $requesting_user_id) {
+            $match = $entry['project'] === $project;
+            if ($requesting_role !== 'admin') {
+                $match = $match && $entry['user_id'] === $requesting_user_id;
+            }
+            return $match;
+        }));
+        echo json_encode(['work_log' => $filtered]);
+        break;
+
+    case 'get_task_work_log':
+        // Returns all work log entries for a specific task
+        $task_id = trim($_GET['task_id'] ?? '');
+        $requesting_role2 = get_user_role_from_header();
+        $requesting_user_id2 = trim($_SERVER['HTTP_X_USER_ID'] ?? '');
+        if (empty($task_id)) {
+            http_response_code(400);
+            echo json_encode(['error' => 'task_id is required']);
+            exit;
+        }
+        $log2 = [];
+        if (file_exists(WORK_LOG_FILE)) {
+            $log2 = json_decode(file_get_contents(WORK_LOG_FILE), true) ?? [];
+        }
+        $task_filtered = array_values(array_filter($log2, function($entry) use ($task_id, $requesting_role2, $requesting_user_id2) {
+            $match = $entry['task_id'] === $task_id;
+            if ($requesting_role2 !== 'admin') {
+                $match = $match && $entry['user_id'] === $requesting_user_id2;
+            }
+            return $match;
+        }));
+        echo json_encode(['work_log' => $task_filtered]);
+        break;
+
+    case 'edit_work_log':
+        // Safe check for write permission
+        $role_check = get_user_role_from_header();
+        $user_id_check = trim($_SERVER['HTTP_X_USER_ID'] ?? '');
+        $log_id = trim($input['id'] ?? '');
+        $new_hours = (float)($input['hours'] ?? 0.0);
+        $new_description = trim($input['description'] ?? '');
+
+        if (empty($log_id)) {
+            http_response_code(400);
+            echo json_encode(['error' => 'Log ID is required']);
+            exit;
+        }
+
+        $log = [];
+        if (file_exists(WORK_LOG_FILE)) {
+            $log = json_decode(file_get_contents(WORK_LOG_FILE), true) ?? [];
+        }
+
+        $entry_found = false;
+        $diff_hours = 0.0;
+        $target_task_id = '';
+        $target_project = '';
+
+        foreach ($log as &$entry) {
+            if ($entry['id'] === $log_id) {
+                // Check if user is owner or admin
+                if ($role_check !== 'admin' && $entry['user_id'] !== $user_id_check) {
+                    http_response_code(403);
+                    echo json_encode(['error' => 'Sie sind nicht berechtigt, diesen Eintrag zu bearbeiten.']);
+                    exit;
+                }
+                $diff_hours = $new_hours - (float)$entry['hours'];
+                $entry['hours'] = $new_hours;
+                $entry['description'] = $new_description;
+                $target_task_id = $entry['task_id'];
+                $target_project = $entry['project'];
+                $entry_found = true;
+                break;
+            }
+        }
+
+        if (!$entry_found) {
+            http_response_code(404);
+            echo json_encode(['error' => 'Arbeitszeiteintrag nicht gefunden.']);
+            exit;
+        }
+
+        // Save work log json
+        if (file_put_contents(WORK_LOG_FILE, json_encode($log, JSON_PRETTY_PRINT)) !== false) {
+            // Sync with task frontmatter
+            if (!empty($target_task_id) && !empty($target_project)) {
+                // Find and load task
+                $task_dir = DATA_DIR . '/' . $target_project;
+                $task_file = $task_dir . '/' . $target_task_id . '.md';
+                if (file_exists($task_file)) {
+                    $parsed = parse_md_task($task_file);
+                    if ($parsed) {
+                        $fm = $parsed['frontmatter'];
+                        $fm['spent_hours'] = max(0.0, (float)($fm['spent_hours'] ?? 0.0) + $diff_hours);
+                        save_md_task($task_file, $fm, $parsed['body']);
+                    }
+                }
+            }
+            echo json_encode(['success' => true]);
+        } else {
+            http_response_code(500);
+            echo json_encode(['error' => 'Fehler beim Speichern des Zeiteintrags.']);
+        }
+        break;
+
+    case 'get_all_work_log':
+        // Admin: all entries; user: own entries only
+        $requesting_role3 = get_user_role_from_header();
+        $requesting_user_id3 = trim($_SERVER['HTTP_X_USER_ID'] ?? '');
+        $log3 = [];
+        if (file_exists(WORK_LOG_FILE)) {
+            $log3 = json_decode(file_get_contents(WORK_LOG_FILE), true) ?? [];
+        }
+        if ($requesting_role3 !== 'admin') {
+            $log3 = array_values(array_filter($log3, function($entry) use ($requesting_user_id3) {
+                return $entry['user_id'] === $requesting_user_id3;
+            }));
+        }
+        echo json_encode(['work_log' => array_values($log3)]);
+        break;
+
     case 'get_work_log':
         $user_id = trim($_GET['user_id'] ?? '');
         if (empty($user_id)) {
@@ -1351,6 +1993,9 @@ switch ($action) {
             if ($file->isFile() && $file->getExtension() === 'md') {
                 $filePath = $file->getRealPath();
                 $relativePath = substr($filePath, strlen(DATA_DIR) + 1);
+                if (in_array('_wiki', explode('/', $relativePath))) {
+                    continue;
+                }
                 $zip->addFile($filePath, $relativePath);
                 $added_count++;
             }

@@ -11,7 +11,9 @@ import {
   Shield,
   Trash2,
   LogOut,
-  X
+  X,
+  BarChart2,
+  Key
 } from 'lucide-vue-next'
 
 const props = defineProps({
@@ -28,6 +30,7 @@ const emit = defineEmits([
   'selectCurrentUser', 
   'clearNotifications',
   'logout',
+  'changePassword',
   'clickNotificationTask'
 ])
 
@@ -74,6 +77,13 @@ const formatDate = (dateStr) => {
         class="px-4 py-2 rounded-lg text-xs flex items-center gap-1.5 transition-all cursor-pointer"
       >
         <Clock class="h-3.5 w-3.5" /> Heute
+      </button>
+      <button 
+        @click="emit('update:currentTab', 'worklog')"
+        :class="[currentTab === 'worklog' ? 'bg-white dark:bg-dark-surface text-brand dark:text-dark-brand font-semibold shadow-xs' : 'text-gray-600 dark:text-gray-400 hover:text-gray-955 dark:hover:text-white font-medium']"
+        class="px-4 py-2 rounded-lg text-xs flex items-center gap-1.5 transition-all cursor-pointer"
+      >
+        <BarChart2 class="h-3.5 w-3.5" /> Zeiten
       </button>
       <button 
         @click="emit('update:currentTab', 'workspace')"
@@ -175,11 +185,19 @@ const formatDate = (dateStr) => {
 
       <!-- User Profile & Logout -->
       <div class="flex items-center gap-3">
-        <div class="flex items-center gap-2 bg-gray-50 dark:bg-black border border-gray-200 dark:border-teal-950 px-3 py-1.5 rounded-lg text-xs select-none">
+        <div class="flex items-center gap-2 bg-gray-55 dark:bg-black border border-gray-200 dark:border-teal-950 px-3 py-1.5 rounded-lg text-xs select-none">
           <UserIcon class="h-3.5 w-3.5 text-brand dark:text-dark-brand" />
           <span class="font-bold text-gray-800 dark:text-gray-200">{{ currentUser?.name }}</span>
           <span class="text-[10px] text-gray-400 font-medium">({{ currentUser?.role === 'admin' ? 'Admin' : currentUser?.role === 'user' ? 'Benutzer' : 'Betrachter' }})</span>
         </div>
+        <button 
+          @click="emit('changePassword')"
+          class="p-2 bg-gray-100 hover:bg-brand/10 dark:bg-black dark:hover:bg-dark-brand/10 text-gray-600 hover:text-brand dark:text-gray-400 dark:hover:text-dark-brand border border-gray-200 dark:border-teal-950 rounded-lg transition-all cursor-pointer font-bold text-xs flex items-center gap-1.5"
+          title="Passwort ändern"
+        >
+          <Key class="h-4 w-4" />
+          <span class="hidden sm:inline">Passwort ändern</span>
+        </button>
         <button 
           @click="emit('logout')"
           class="p-2 bg-gray-100 hover:bg-red-50 dark:bg-black dark:hover:bg-red-955/20 text-gray-600 hover:text-red-650 dark:text-gray-400 dark:hover:text-red-400 border border-gray-200 dark:border-teal-950 rounded-lg transition-all cursor-pointer font-bold text-xs flex items-center gap-1.5"

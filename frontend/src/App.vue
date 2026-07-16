@@ -5,6 +5,7 @@ import Dashboard from './components/Dashboard.vue'
 import TodayView from './components/TodayView.vue'
 import WorkspaceView from './components/WorkspaceView.vue'
 import AdminView from './components/AdminView.vue'
+import WorklogView from './components/WorklogView.vue'
 import TaskModal from './components/TaskModal.vue'
 import ProjectModal from './components/ProjectModal.vue'
 import UserModal from './components/UserModal.vue'
@@ -12,7 +13,7 @@ import TeamModal from './components/TeamModal.vue'
 import Login from './components/Login.vue'
 import QuickImportModal from './components/QuickImportModal.vue'
 
-const API_BASE = 'http://localhost:8000/api.php'
+const API_BASE = import.meta.env.VITE_API_BASE || (import.meta.env.DEV ? 'http://localhost:8000/api.php' : '/backend/api.php')
 
 // App Navigation & Theme
 const currentTab = ref('dashboard')
@@ -325,7 +326,7 @@ const saveTask = async () => {
         'Content-Type': 'application/json',
         'X-User-Id': currentUser.value?.id || ''
       },
-      body: JSON.stringify(taskForm.value)
+      body: JSON.stringify({ ...taskForm.value, user_id: currentUser.value?.id })
     })
     
     if (res.ok) {
@@ -485,13 +486,37 @@ const createProject = async () => {
   }
 }
 
+const archiveProject = async (projectName) => {
+  if (!isAdmin.value) return
+  if (!confirm(`Möchten Sie das Projekt "${projectName}" wirklich archivieren? Es wird aus der aktiven Liste ausgeblendet.`)) return
+  try {
+    const res = await fetch(`${API_BASE}?action=archive_project`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-User-Id': currentUser.value?.id || ''
+      },
+      body: JSON.stringify({ project: projectName })
+    })
+    if (res.ok) {
+      selectedProject.value = 'All'
+      await loadAllData()
+    } else {
+      const err = await res.json()
+      alert('Fehler beim Archivieren des Projekts: ' + err.error)
+    }
+  } catch (err) {
+    console.error('Error archiving project:', err)
+  }
+}
+
 // Users CRUD actions
 const startCreateUser = () => {
-  userForm.value = { id: '', name: '', role: 'user', email: '' }
+  userForm.value = { id: '', name: '', role: 'user', email: '', password: '' }
   showUserForm.value = true
 }
 const startEditUser = (user) => {
-  userForm.value = { ...user }
+  userForm.value = { ...user, password: '' }
   showUserForm.value = true
 }
 const saveUser = async () => {
@@ -618,10 +643,52 @@ const handleLogout = () => {
   currentUser.value = null
   localStorage.removeItem('currentUser')
 }
+
+// Change Password States & Form
+const showChangePasswordModal = ref(false)
+const changePasswordForm = ref({
+  old_password: '',
+  new_password: '',
+  confirm_password: ''
+})
+
+const startChangePassword = () => {
+  changePasswordForm.value = { old_password: '', new_password: '', confirm_password: '' }
+  showChangePasswordModal.value = true
+}
+
+const executePasswordChange = async () => {
+  if (changePasswordForm.value.new_password !== changePasswordForm.value.confirm_password) {
+    alert('Die neuen Passwörter stimmen nicht überein.')
+    return
+  }
+  try {
+    const res = await fetch(`${API_BASE}?action=change_password`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-User-Id': currentUser.value?.id || ''
+      },
+      body: JSON.stringify({
+        old_password: changePasswordForm.value.old_password,
+        new_password: changePasswordForm.value.new_password
+      })
+    })
+    const data = await res.json()
+    if (res.ok) {
+      alert('Ihr Passwort wurde erfolgreich geändert.')
+      showChangePasswordModal.value = false
+    } else {
+      alert('Fehler: ' + (data.error || 'Passwortänderung fehlgeschlagen.'))
+    }
+  } catch (err) {
+    console.error('Failed changing password:', err)
+  }
+}
 </script>
 
 <template>
-  <Login v-if="!currentUser" :users="users" @login="handleLogin" />
+  <Login v-if="!currentUser" :users="users" :apiBase="API_BASE" @login="handleLogin" />
   <div v-else class="min-h-screen flex flex-col font-sans text-gray-900 dark:text-gray-100 bg-gray-50 dark:bg-dark-bg transition-colors duration-200">
     
     <!-- Unified Header Navigation -->
@@ -635,6 +702,7 @@ const handleLogout = () => {
       @selectCurrentUser="selectCurrentUser"
       @clearNotifications="clearNotifications"
       @logout="handleLogout"
+      @changePassword="startChangePassword"
       @clickNotificationTask="handleNotificationTask"
     />
 
@@ -689,6 +757,7 @@ const handleLogout = () => {
         @moveTaskStatus="moveTaskStatus"
         @deleteTask="deleteTask"
         @bulkActionCompleted="loadAllData"
+        @archiveProject="archiveProject"
       />
 
       <AdminView 
@@ -696,6 +765,7 @@ const handleLogout = () => {
         :users="users"
         :teams="teams"
         :isAdmin="isAdmin"
+        :apiBase="API_BASE"
         @startCreateUser="startCreateUser"
         @startEditUser="startEditUser"
         @deleteUser="deleteUser"
@@ -703,6 +773,14 @@ const handleLogout = () => {
         @startEditTeam="startEditTeam"
         @deleteTeam="deleteTeam"
         @downloadBackup="downloadBackup"
+        @projectUnarchived="loadAllData"
+      />
+
+      <WorklogView
+        v-if="currentTab === 'worklog'"
+        :currentUser="currentUser"
+        :users="users"
+        :apiBase="API_BASE"
       />
     </div>
 
@@ -761,6 +839,37 @@ const handleLogout = () => {
       @imported="loadAllData"
       @projectCreated="loadAllData"
     />
+
+    <!-- Change Password Modal -->
+    <div v-if="showChangePasswordModal" class="fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-in">
+      <div class="bg-white dark:bg-dark-surface rounded-xl w-full max-w-sm overflow-hidden flex flex-col shadow-2xl">
+        <header class="bg-gray-50 dark:bg-black/55 border-b border-gray-200 dark:border-teal-950 px-5 py-4 flex items-center justify-between">
+          <h3 class="text-sm font-bold text-gray-900 dark:text-white">Passwort ändern</h3>
+          <button @click="showChangePasswordModal = false" class="text-gray-400 hover:text-gray-600 cursor-pointer">✕</button>
+        </header>
+        <form @submit.prevent="executePasswordChange" class="p-5 space-y-4">
+          <div>
+            <label class="block text-xs font-semibold text-gray-500 uppercase tracking-wider mb-1.5 font-bold">Altes Passwort</label>
+            <input v-model="changePasswordForm.old_password" type="password" required placeholder="Geben Sie Ihr altes Passwort ein"
+                   class="w-full border border-gray-300 dark:border-teal-950 bg-transparent rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-brand/20 dark:focus:ring-dark-brand/20 focus:border-brand dark:focus:border-dark-brand focus:outline-hidden" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-gray-500 uppercase tracking-wider mb-1.5 font-bold">Neues Passwort</label>
+            <input v-model="changePasswordForm.new_password" type="password" required placeholder="Neues Passwort festlegen"
+                   class="w-full border border-gray-300 dark:border-teal-950 bg-transparent rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-brand/20 dark:focus:ring-dark-brand/20 focus:border-brand dark:focus:border-dark-brand focus:outline-hidden" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-gray-500 uppercase tracking-wider mb-1.5 font-bold">Neues Passwort bestätigen</label>
+            <input v-model="changePasswordForm.confirm_password" type="password" required placeholder="Neues Passwort wiederholen"
+                   class="w-full border border-gray-300 dark:border-teal-955 bg-transparent rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-brand/20 dark:focus:ring-dark-brand/20 focus:border-brand dark:focus:border-dark-brand focus:outline-hidden" />
+          </div>
+          <div class="flex justify-end gap-2 pt-2 border-t border-gray-100 dark:border-teal-950/60">
+            <button type="button" @click="showChangePasswordModal = false" class="bg-white dark:bg-black text-gray-700 dark:text-gray-300 border border-gray-300 dark:border-teal-950 px-4 py-2 rounded-lg font-semibold text-xs cursor-pointer">Abbrechen</button>
+            <button type="submit" class="bg-brand dark:bg-dark-brand hover:bg-brand-hover dark:hover:bg-dark-brand-hover text-white dark:text-black px-4 py-2 rounded-lg font-semibold text-xs cursor-pointer">Speichern</button>
+          </div>
+        </form>
+      </div>
+    </div>
 
   </div>
 </template>

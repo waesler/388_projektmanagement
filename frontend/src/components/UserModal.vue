@@ -39,6 +39,17 @@ const emit = defineEmits(['close', 'submit'])
           />
         </div>
         <div>
+          <label class="block text-xs font-semibold text-gray-550 uppercase tracking-wider mb-1.5">Passwort</label>
+          <input 
+            v-model="userForm.password" 
+            type="password" 
+            :required="!userForm.id"
+            placeholder="••••••••"
+            class="w-full border border-gray-300 dark:border-teal-950 bg-transparent rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-brand/20 dark:focus:ring-dark-brand/20 focus:border-brand dark:focus:border-dark-brand focus:outline-hidden"
+          />
+          <p v-if="userForm.id" class="text-[10px] text-gray-400 mt-1 select-none">Leer lassen, um das Passwort nicht zu ändern.</p>
+        </div>
+        <div>
           <label class="block text-xs font-semibold text-gray-500 uppercase tracking-wider mb-1.5">Zugriffsrolle</label>
           <select 
             v-model="userForm.role"

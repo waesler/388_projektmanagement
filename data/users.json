@@ -1,20 +1,16 @@
 [
-  {
-    "id": "u_luis",
-    "name": "Luis",
-    "role": "admin",
-    "email": "luis@smallcompany.com"
-  },
-  {
-    "id": "u_alice",
-    "name": "Alice",
-    "role": "user",
-    "email": "alice@smallcompany.com"
-  },
-  {
-    "id": "u_bob",
-    "name": "Bob",
-    "role": "viewer",
-    "email": "bob@smallcompany.com"
-  }
+    {
+        "id": "u_luis",
+        "name": "L. Waesler",
+        "role": "admin",
+        "email": "waesler@unimess.de",
+        "password_encrypted": "P7+3A7Z2rRokCjByyf5tGA==::7cClFKxz28MwQ1D50Jnp1A=="
+    },
+    {
+        "id": "u_m-hintz_6a58e5779c256",
+        "name": "M. Hintz",
+        "role": "admin",
+        "email": "info@unimess.de",
+        "password_encrypted": "BJB6b6ZfTDO6rJMN4WQrhg==::RZikzaXiYflDyW5n36Itig=="
+    }
 ]

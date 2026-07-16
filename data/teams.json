@@ -1,12 +1,16 @@
 [
-  {
-    "id": "t_dev",
-    "name": "Entwicklungs-Team",
-    "members": ["u_luis", "u_alice"]
-  },
-  {
-    "id": "t_marketing",
-    "name": "Marketing-Team",
-    "members": ["u_alice", "u_bob"]
-  }
+    {
+        "id": "t_dev",
+        "name": "Entwicklungs-Team",
+        "members": [
+            "u_luis"
+        ]
+    },
+    {
+        "id": "t_marketing",
+        "name": "Marketing-Team",
+        "members": [
+            "u_m-hintz_6a58e5779c256"
+        ]
+    }
 ]
